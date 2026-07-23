@@ -1,0 +1,30 @@
+{
+    "$schema": "https://schema.management.azure.com/schemas/2015-01-01/deploymentParameters.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "factoryName": {
+            "value": "dfRidelins"
+        },
+        "ADSLink_accountKey": {
+            "value": ""
+        },
+        "LS_AzureSQL_password": {
+            "value": ""
+        },
+        "HttpLinkBinnair_properties_typeProperties_url": {
+            "value": "https://d37ci6vzurychx.cloudfront.net"
+        },
+        "ADSLink_properties_typeProperties_url": {
+            "value": "https://ridelinstorage.dfs.core.windows.net/"
+        },
+        "LS_AzureSQL_properties_typeProperties_server": {
+            "value": "ridelenserver.database.windows.net"
+        },
+        "LS_AzureSQL_properties_typeProperties_database": {
+            "value": "ridelensDB"
+        },
+        "LS_AzureSQL_properties_typeProperties_userName": {
+            "value": "sqladminmanal"
+        }
+    }
+}

@@ -1,0 +1,755 @@
+{
+    "$schema": "http://schema.management.azure.com/schemas/2015-01-01/deploymentTemplate.json#",
+    "contentVersion": "1.0.0.0",
+    "parameters": {
+        "factoryName": {
+            "type": "string",
+            "metadata": "Data Factory name",
+            "defaultValue": "dfRidelins"
+        },
+        "ADSLink_accountKey": {
+            "type": "secureString",
+            "metadata": "Secure string for 'accountKey' of 'ADSLink'"
+        },
+        "LS_AzureSQL_password": {
+            "type": "secureString",
+            "metadata": "Secure string for 'password' of 'LS_AzureSQL'"
+        },
+        "HttpLinkBinnair_properties_typeProperties_url": {
+            "type": "string",
+            "defaultValue": "https://d37ci6vzurychx.cloudfront.net"
+        },
+        "ADSLink_properties_typeProperties_url": {
+            "type": "string",
+            "defaultValue": "https://ridelinstorage.dfs.core.windows.net/"
+        },
+        "LS_AzureSQL_properties_typeProperties_server": {
+            "type": "string",
+            "defaultValue": "ridelenserver.database.windows.net"
+        },
+        "LS_AzureSQL_properties_typeProperties_database": {
+            "type": "string",
+            "defaultValue": "ridelensDB"
+        },
+        "LS_AzureSQL_properties_typeProperties_userName": {
+            "type": "string",
+            "defaultValue": "sqladminmanal"
+        }
+    },
+    "variables": {
+        "factoryId": "[concat('Microsoft.DataFactory/factories/', parameters('factoryName'))]"
+    },
+    "resources": [
+        {
+            "name": "[concat(parameters('factoryName'), '/HttpLinkBinnair')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "type": "HttpServer",
+                "typeProperties": {
+                    "url": "[parameters('HttpLinkBinnair_properties_typeProperties_url')]",
+                    "enableServerCertificateValidation": true,
+                    "authenticationType": "Anonymous"
+                }
+            },
+            "dependsOn": []
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/ADSLink')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "type": "AzureBlobFS",
+                "typeProperties": {
+                    "url": "[parameters('ADSLink_properties_typeProperties_url')]",
+                    "accountKey": {
+                        "type": "SecureString",
+                        "value": "[parameters('ADSLink_accountKey')]"
+                    }
+                }
+            },
+            "dependsOn": []
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DF_CleanYellowTrips')]",
+            "type": "Microsoft.DataFactory/factories/dataflows",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "type": "MappingDataFlow",
+                "typeProperties": {
+                    "sources": [
+                        {
+                            "dataset": {
+                                "referenceName": "DS_RAW_PARQUET",
+                                "type": "DatasetReference"
+                            },
+                            "name": "source1"
+                        }
+                    ],
+                    "sinks": [
+                        {
+                            "dataset": {
+                                "referenceName": "DS_CURATED_PARQUET",
+                                "type": "DatasetReference"
+                            },
+                            "name": "sink1",
+                            "rejectedDataLinkedService": {
+                                "referenceName": "ADSLink",
+                                "type": "LinkedServiceReference"
+                            }
+                        }
+                    ],
+                    "transformations": [
+                        {
+                            "name": "DRVBusnissColumns"
+                        },
+                        {
+                            "name": "DRVHandleNulls"
+                        },
+                        {
+                            "name": "FilterValidateType"
+                        },
+                        {
+                            "name": "AGGRemoveDuplicates"
+                        }
+                    ],
+                    "scriptLines": [
+                        "source(output(",
+                        "          VendorID as integer,",
+                        "          tpep_pickup_datetime as timestamp,",
+                        "          tpep_dropoff_datetime as timestamp,",
+                        "          passenger_count as long,",
+                        "          trip_distance as double,",
+                        "          RatecodeID as long,",
+                        "          store_and_fwd_flag as string,",
+                        "          PULocationID as integer,",
+                        "          DOLocationID as integer,",
+                        "          payment_type as long,",
+                        "          fare_amount as double,",
+                        "          extra as double,",
+                        "          mta_tax as double,",
+                        "          tip_amount as double,",
+                        "          tolls_amount as double,",
+                        "          improvement_surcharge as double,",
+                        "          total_amount as double,",
+                        "          congestion_surcharge as double,",
+                        "          Airport_fee as double,",
+                        "          cbd_congestion_fee as double",
+                        "     ),",
+                        "     allowSchemaDrift: true,",
+                        "     validateSchema: false,",
+                        "     ignoreNoFilesFound: false,",
+                        "     format: 'parquet') ~> source1",
+                        "AGGRemoveDuplicates derive(revenue = fare_amount+tip_amount,",
+                        "          trip_duration_minutes = toLong(     (tpep_dropoff_datetime - tpep_pickup_datetime)     / minutes(1) ),",
+                        "          pickup_date = toDate(tpep_pickup_datetime),",
+                        "          pickup_hour = hour(tpep_pickup_datetime),",
+                        "          pickup_month = month(tpep_pickup_datetime),",
+                        "          pickup_year = year(tpep_pickup_datetime)) ~> DRVBusnissColumns",
+                        "source1 derive(RatecodeID = toDouble(coalesce(RatecodeID, 0.0)),",
+                        "          store_and_fwd_flag = iif(     isNull(store_and_fwd_flag),     'N',     store_and_fwd_flag ),",
+                        "          congestion_surcharge = toDouble(coalesce(congestion_surcharge, 0.0)),",
+                        "          Airport_fee = toDouble(coalesce(Airport_fee, 0.0)),",
+                        "          passenger_count = toDouble(coalesce(toDouble(passenger_count), 1.0))) ~> DRVHandleNulls",
+                        "DRVHandleNulls filter(trip_distance > 0",
+                        "&& fare_amount >= 0",
+                        "&& tip_amount >= 0",
+                        "&& total_amount > 0",
+                        "&& passenger_count >= 1",
+                        "&& passenger_count <= 8",
+                        "&& tpep_dropoff_datetime > tpep_pickup_datetime) ~> FilterValidateType",
+                        "FilterValidateType aggregate(groupBy(VendorID,",
+                        "          tpep_pickup_datetime,",
+                        "          tpep_dropoff_datetime,",
+                        "          passenger_count,",
+                        "          trip_distance,",
+                        "          RatecodeID,",
+                        "          store_and_fwd_flag,",
+                        "          PULocationID,",
+                        "          DOLocationID,",
+                        "          payment_type,",
+                        "          fare_amount,",
+                        "          extra,",
+                        "          mta_tax,",
+                        "          tip_amount,",
+                        "          tolls_amount,",
+                        "          improvement_surcharge,",
+                        "          total_amount,",
+                        "          congestion_surcharge,",
+                        "          Airport_fee,",
+                        "          cbd_congestion_fee),",
+                        "     duplicate_count = count()) ~> AGGRemoveDuplicates",
+                        "DRVBusnissColumns sink(allowSchemaDrift: true,",
+                        "     validateSchema: false,",
+                        "     format: 'parquet',",
+                        "     umask: 0022,",
+                        "     preCommands: [],",
+                        "     postCommands: [],",
+                        "     skipDuplicateMapInputs: true,",
+                        "     skipDuplicateMapOutputs: true) ~> sink1"
+                    ]
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/datasets/DS_RAW_PARQUET')]",
+                "[concat(variables('factoryId'), '/datasets/DS_CURATED_PARQUET')]",
+                "[concat(variables('factoryId'), '/linkedServices/ADSLink')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_HTTP_Binary')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "HttpLinkBinnair",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "Binary",
+                "typeProperties": {
+                    "location": {
+                        "type": "HttpServerLocation",
+                        "relativeUrl": "trip-data/yellow_tripdata_2025-01.parquet"
+                    }
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/HttpLinkBinnair')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_ADLS_Raw_Binary')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "ADSLink",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "Binary",
+                "typeProperties": {
+                    "location": {
+                        "type": "AzureBlobFSLocation",
+                        "fileName": "yellow_tripdata_2025-01.parquet",
+                        "fileSystem": "raw"
+                    }
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/ADSLink')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_CURATED_PARQUET')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "ADSLink",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "Parquet",
+                "typeProperties": {
+                    "location": {
+                        "type": "AzureBlobFSLocation",
+                        "folderPath": "yellow-trips",
+                        "fileSystem": "curated"
+                    },
+                    "compressionCodec": "none"
+                },
+                "schema": []
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/ADSLink')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_RAW_PARQUET')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "ADSLink",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "Parquet",
+                "typeProperties": {
+                    "location": {
+                        "type": "AzureBlobFSLocation",
+                        "fileName": "yellow_tripdata_2025-01_snappy.parquet",
+                        "fileSystem": "raw"
+                    },
+                    "compressionCodec": "none"
+                },
+                "schema": [
+                    {
+                        "name": "VendorID",
+                        "type": "INT32"
+                    },
+                    {
+                        "name": "tpep_pickup_datetime",
+                        "type": "INT96"
+                    },
+                    {
+                        "name": "tpep_dropoff_datetime",
+                        "type": "INT96"
+                    },
+                    {
+                        "name": "passenger_count",
+                        "type": "INT64"
+                    },
+                    {
+                        "name": "trip_distance",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "RatecodeID",
+                        "type": "INT64"
+                    },
+                    {
+                        "name": "store_and_fwd_flag",
+                        "type": "UTF8"
+                    },
+                    {
+                        "name": "PULocationID",
+                        "type": "INT32"
+                    },
+                    {
+                        "name": "DOLocationID",
+                        "type": "INT32"
+                    },
+                    {
+                        "name": "payment_type",
+                        "type": "INT64"
+                    },
+                    {
+                        "name": "fare_amount",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "extra",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "mta_tax",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "tip_amount",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "tolls_amount",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "improvement_surcharge",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "total_amount",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "congestion_surcharge",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "Airport_fee",
+                        "type": "DOUBLE"
+                    },
+                    {
+                        "name": "cbd_congestion_fee",
+                        "type": "DOUBLE"
+                    }
+                ]
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/ADSLink')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/PL_Ingestion')]",
+            "type": "Microsoft.DataFactory/factories/pipelines",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "activities": [
+                    {
+                        "name": "Copy data1",
+                        "type": "Copy",
+                        "dependsOn": [],
+                        "policy": {
+                            "timeout": "0.12:00:00",
+                            "retry": 0,
+                            "retryIntervalInSeconds": 30,
+                            "secureOutput": false,
+                            "secureInput": false
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "source": {
+                                "type": "BinarySource",
+                                "storeSettings": {
+                                    "type": "HttpReadSettings",
+                                    "requestMethod": "GET"
+                                },
+                                "formatSettings": {
+                                    "type": "BinaryReadSettings"
+                                }
+                            },
+                            "sink": {
+                                "type": "BinarySink",
+                                "storeSettings": {
+                                    "type": "AzureBlobFSWriteSettings",
+                                    "copyBehavior": "PreserveHierarchy"
+                                }
+                            },
+                            "enableStaging": false
+                        },
+                        "inputs": [
+                            {
+                                "referenceName": "DS_HTTP_Binary",
+                                "type": "DatasetReference",
+                                "parameters": {}
+                            }
+                        ],
+                        "outputs": [
+                            {
+                                "referenceName": "DS_ADLS_Raw_Binary",
+                                "type": "DatasetReference",
+                                "parameters": {}
+                            }
+                        ]
+                    },
+                    {
+                        "name": "Data flow1",
+                        "type": "ExecuteDataFlow",
+                        "dependsOn": [
+                            {
+                                "activity": "Copy data1",
+                                "dependencyConditions": [
+                                    "Succeeded"
+                                ]
+                            }
+                        ],
+                        "policy": {
+                            "timeout": "0.12:00:00",
+                            "retry": 0,
+                            "retryIntervalInSeconds": 30,
+                            "secureOutput": false,
+                            "secureInput": false
+                        },
+                        "userProperties": [],
+                        "typeProperties": {
+                            "dataflow": {
+                                "referenceName": "DF_CleanYellowTrips",
+                                "type": "DataFlowReference",
+                                "parameters": {},
+                                "datasetParameters": {
+                                    "source1": {},
+                                    "sink1": {}
+                                }
+                            },
+                            "staging": {},
+                            "compute": {
+                                "coreCount": 8,
+                                "computeType": "General"
+                            },
+                            "traceLevel": "Fine"
+                        }
+                    }
+                ],
+                "policy": {
+                    "elapsedTimeMetric": {}
+                },
+                "annotations": [],
+                "lastPublishTime": "2026-07-17T09:22:12Z"
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/datasets/DS_HTTP_Binary')]",
+                "[concat(variables('factoryId'), '/datasets/DS_ADLS_Raw_Binary')]",
+                "[concat(variables('factoryId'), '/dataflows/DF_CleanYellowTrips')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/LS_AzureSQL')]",
+            "type": "Microsoft.DataFactory/factories/linkedServices",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "annotations": [],
+                "type": "AzureSqlDatabase",
+                "typeProperties": {
+                    "server": "[parameters('LS_AzureSQL_properties_typeProperties_server')]",
+                    "database": "[parameters('LS_AzureSQL_properties_typeProperties_database')]",
+                    "encrypt": "mandatory",
+                    "trustServerCertificate": false,
+                    "authenticationType": "SQL",
+                    "userName": "[parameters('LS_AzureSQL_properties_typeProperties_userName')]",
+                    "password": {
+                        "type": "SecureString",
+                        "value": "[parameters('LS_AzureSQL_password')]"
+                    }
+                }
+            },
+            "dependsOn": []
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_DimDate')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "LS_AzureSQL",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "AzureSqlTable",
+                "schema": [
+                    {
+                        "name": "DateKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "FullDate",
+                        "type": "date"
+                    },
+                    {
+                        "name": "DayNumber",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "MonthNumber",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "MonthName",
+                        "type": "nvarchar"
+                    },
+                    {
+                        "name": "QuarterNumber",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "YearNumber",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "DayOfWeekNumber",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "DayOfWeekName",
+                        "type": "nvarchar"
+                    }
+                ],
+                "typeProperties": {
+                    "schema": "dbo",
+                    "table": "DimDate"
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/LS_AzureSQL')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_DimPayment')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "LS_AzureSQL",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "AzureSqlTable",
+                "schema": [
+                    {
+                        "name": "PaymentKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "PaymentTypeID",
+                        "type": "int",
+                        "precision": 10
+                    }
+                ],
+                "typeProperties": {
+                    "schema": "dbo",
+                    "table": "DimPayment"
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/LS_AzureSQL')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_DimVendor')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "LS_AzureSQL",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "AzureSqlTable",
+                "schema": [
+                    {
+                        "name": "VendorKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "VendorID",
+                        "type": "int",
+                        "precision": 10
+                    }
+                ],
+                "typeProperties": {
+                    "schema": "dbo",
+                    "table": "DimVendor"
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/LS_AzureSQL')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_DimZone')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "LS_AzureSQL",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "AzureSqlTable",
+                "schema": [
+                    {
+                        "name": "ZoneKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "LocationID",
+                        "type": "int",
+                        "precision": 10
+                    }
+                ],
+                "typeProperties": {
+                    "schema": "dbo",
+                    "table": "DimZone"
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/LS_AzureSQL')]"
+            ]
+        },
+        {
+            "name": "[concat(parameters('factoryName'), '/DS_FactTrips')]",
+            "type": "Microsoft.DataFactory/factories/datasets",
+            "apiVersion": "2018-06-01",
+            "properties": {
+                "linkedServiceName": {
+                    "referenceName": "LS_AzureSQL",
+                    "type": "LinkedServiceReference"
+                },
+                "annotations": [],
+                "type": "AzureSqlTable",
+                "schema": [
+                    {
+                        "name": "TripKey",
+                        "type": "bigint",
+                        "precision": 19
+                    },
+                    {
+                        "name": "PickupDateKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "DropoffDateKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "VendorKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "PaymentKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "PickupZoneKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "DropoffZoneKey",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "PassengerCount",
+                        "type": "int",
+                        "precision": 10
+                    },
+                    {
+                        "name": "TripDistance",
+                        "type": "float",
+                        "precision": 15
+                    },
+                    {
+                        "name": "FareAmount",
+                        "type": "float",
+                        "precision": 15
+                    },
+                    {
+                        "name": "TipAmount",
+                        "type": "float",
+                        "precision": 15
+                    },
+                    {
+                        "name": "TotalAmount",
+                        "type": "float",
+                        "precision": 15
+                    },
+                    {
+                        "name": "Revenue",
+                        "type": "float",
+                        "precision": 15
+                    },
+                    {
+                        "name": "TripDurationMinutes",
+                        "type": "int",
+                        "precision": 10
+                    }
+                ],
+                "typeProperties": {
+                    "schema": "dbo",
+                    "table": "FactTrips"
+                }
+            },
+            "dependsOn": [
+                "[concat(variables('factoryId'), '/linkedServices/LS_AzureSQL')]"
+            ]
+        }
+    ]
+}
